@@ -239,7 +239,17 @@ class NMT(nn.Module):
 
         # Initialize a list we will use to collect the combined output o_t on each step
         combined_outputs = []
+        target_embedded = self.model_embeddings(target_padded)
+        encoding_hidden_proj = self.att_projection(enc_hiddens)
 
+        for i, target_embedded_step in enumerate(torch.split(target_embedded, 1, dim=0)):
+            y_t = torch.squeeze(target_embedded_step, dim=0)
+            yBar_t = torch.cat((o_prev, y_t), dim=-1)
+            o_next = self.step(yBar_t, enc_hiddens, encoding_hidden_proj, enc_masks)
+            combined_outputs.append(o_next)
+            o_prev = o_next
+
+        result = torch.stack(combined_outputs, dim=0)
         ### YOUR CODE HERE (~9 Lines)
         ### TODO:
         ###     1. Apply the attention projection layer to `enc_hiddens` to obtain `enc_hiddens_proj`,
@@ -283,7 +293,7 @@ class NMT(nn.Module):
 
         ### END YOUR CODE
 
-        return combined_outputs
+        return result
 
     def step(self, Ybar_t: torch.Tensor,
              dec_state: Tuple[torch.Tensor, torch.Tensor],
