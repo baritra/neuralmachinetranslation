@@ -56,14 +56,14 @@ class NMT(nn.Module):
         self.vocab = vocab
 
         # default values
-        self.post_embed_cnn = nn.Conv1d(in_channels=embed_size, out_channels=embed_size, kernel_size=3, padding="same")
+        self.post_embed_cnn = nn.Conv1d(in_channels=embed_size, out_channels=embed_size, kernel_size=2, padding="same")
         self.encoder = nn.LSTM(input_size=embed_size, hidden_size=hidden_size, bidirectional=True)
         self.decoder = nn.LSTMCell(input_size=(embed_size + hidden_size), hidden_size=hidden_size)
-        self.h_projection = nn.Linear(in_features=2*hidden_size, out_features=hidden_size)
-        self.c_projection = nn.Linear(in_features=2*hidden_size, out_features=hidden_size)
-        self.att_projection = nn.Linear(in_features=2*hidden_size, out_features=hidden_size)
-        self.combined_output_projection = nn.Linear(in_features=3*hidden_size, out_features=hidden_size)
-        self.target_vocab_projection = nn.Linear(in_features=hidden_size, out_features=len(vocab.tgt))
+        self.h_projection = nn.Linear(in_features=2*hidden_size, out_features=hidden_size, bias=False)
+        self.c_projection = nn.Linear(in_features=2*hidden_size, out_features=hidden_size, bias=False)
+        self.att_projection = nn.Linear(in_features=2*hidden_size, out_features=hidden_size, bias=False)
+        self.combined_output_projection = nn.Linear(in_features=3*hidden_size, out_features=hidden_size, bias=False)
+        self.target_vocab_projection = nn.Linear(in_features=hidden_size, out_features=len(vocab.tgt), bias=False)
         self.dropout = nn.Dropout(p=dropout_rate)
         # For sanity check only, not relevant to implementation
         self.gen_sanity_check = False
@@ -244,7 +244,7 @@ class NMT(nn.Module):
 
         for i, target_embedded_step in enumerate(torch.split(target_embedded, 1, dim=0)):
             y_t = torch.squeeze(target_embedded_step, dim=0)
-            yBar_t = torch.cat((o_prev, y_t), dim=-1)
+            yBar_t = torch.cat((y_t, o_prev), dim=-1)
             step_result = self.step(yBar_t, dec_state, enc_hiddens, encoding_hidden_proj, enc_masks)
             dec_state = step_result[0]
             o_next = step_result[1]
@@ -334,14 +334,7 @@ class NMT(nn.Module):
         dec_hidden_unsq = dec_hidden.unsqueeze(2)
 
         e_t = torch.bmm(enc_hiddens_proj, dec_hidden_unsq)
-        e_t = e_t.squeeze(2)# b, src_len
-        alpha_t = torch.softmax(e_t, dim=-1)
-        a_t = alpha_t.unsqueeze(1)
-        attention_vector = torch.bmm(a_t, enc_hiddens)
-        attention_vector = attention_vector.squeeze(1)
-        concatenated_dec_hidden = torch.cat((dec_hidden, attention_vector), dim=1)
-        v_t = self.combined_output_projection(concatenated_dec_hidden)
-        o_t = self.dropout(torch.tanh(v_t))
+        e_t = e_t.squeeze(2)  # b, src_len
         ### YOUR CODE HERE (~3 Lines)
         ### TODO:
         ###     1. Apply the decoder to `Ybar_t` and `dec_state`to obtain the new dec_state.
@@ -372,6 +365,14 @@ class NMT(nn.Module):
         if enc_masks is not None:
             e_t.data.masked_fill_(enc_masks.bool(), -float('inf'))
 
+
+        alpha_t = torch.softmax(e_t, dim=-1)
+        a_t = alpha_t.unsqueeze(1)
+        attention_vector = torch.bmm(a_t, enc_hiddens)
+        attention_vector = attention_vector.squeeze(1)
+        concatenated_dec_hidden = torch.cat((dec_hidden, attention_vector), dim=1)
+        v_t = self.combined_output_projection(concatenated_dec_hidden)
+        o_t = self.dropout(torch.tanh(v_t))
         ### YOUR CODE HERE (~6 Lines)
         ### TODO:
         ###     1. Apply softmax to e_t to yield alpha_t
@@ -403,7 +404,7 @@ class NMT(nn.Module):
         ### END YOUR CODE
 
         combined_output = o_t
-        return dec_state, combined_output, e_t
+        return next_decoder_state, combined_output, e_t
 
     def generate_sent_masks(self, enc_hiddens: torch.Tensor, source_lengths: List[int]) -> torch.Tensor:
         """ Generate sentence masks for encoder hidden states.
